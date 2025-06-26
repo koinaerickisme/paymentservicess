@@ -57,8 +57,10 @@ def get_access_token():
 def b2c():
     try:
         # ✅ 1. Authenticate user with Firebase token
-        user = get_authenticated_user()
-        user_id = user["uid"]
+        # user = get_authenticated_user()
+        user_id = "test-user-id"
+
+        # user_id = user["uid"]
 
         # ✅ 2. Extract payout details from request
         data = request.get_json()

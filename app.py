@@ -18,7 +18,7 @@ INITIATOR_PASSWORD = os.getenv("INITIATOR_PASSWORD")
 SHORTCODE = os.getenv("SHORTCODE")
 CERT_PATH = os.getenv("CERT_PATH")
 RESULT_URL = os.getenv("RESULT_URL")
-TIMEOUT_URL = os.getenv("TIMEOUT_URL")
+QUEUE_TIMEOUT_URL = os.getenv("QUEUE_TIMEOUT_URL")
 
 # 🔐 Generate security credential from initiator password and certificate
 def generate_security_credential(password):
@@ -59,7 +59,7 @@ def b2c():
             "PartyA": SHORTCODE,
             "PartyB": phone,
             "Remarks": "Withdrawal from Flutter App",
-            "QueueTimeOutURL": TIMEOUT_URL,
+            "QueueTimeOutURL": QUEUE_TIMEOUT_URL,
             "ResultURL": RESULT_URL,
             "Occasion": "FlutterPayout"
         }

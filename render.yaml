@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: mpesa-b2c-backend
+    env: python
+    plan: free
+    buildCommand: ""
+    startCommand: gunicorn main:app
+    envVars:
+      - key: CONSUMER_KEY
+        value: your_key
+      - key: CONSUMER_SECRET
+        value: your_secret
+      - key: INITIATOR_NAME
+        value: your_initiator
+      - key: INITIATOR_PASSWORD
+        value: your_password
+      - key: SHORTCODE
+        value: 600XXX
+      - key: CERT_PATH
+        value: certs/ProductionCertificate.cer
+      - key: RESULT_URL
+        value: https://your-render-url.onrender.com/result
+      - key: QUEUE_TIMEOUT_URL
+        value: https://your-render-url.onrender.com/timeout

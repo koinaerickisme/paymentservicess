@@ -17,7 +17,7 @@ services:
       - key: SHORTCODE
         value: 600XXX
       - key: CERT_PATH
-        value: certs/ProductionCertificate.cer
+        value: certificates/ProductionCertificate.cer
       - key: RESULT_URL
         value: https://your-render-url.onrender.com/result
       - key: QUEUE_TIMEOUT_URL

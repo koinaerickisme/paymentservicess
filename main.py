@@ -21,18 +21,32 @@ CERT_PATH = os.getenv("CERT_PATH")
 RESULT_URL = os.getenv("RESULT_URL")
 QUEUE_TIMEOUT_URL = os.getenv("QUEUE_TIMEOUT_URL")
 
+# ✅ Normalize phone number to 2547XXXXXXXX format for M-Pesa
+def normalize_mpesa_number(phone):
+    phone = str(phone).strip().replace(" ", "")
+    # Remove leading '+'
+    if phone.startswith("+"):
+        phone = phone[1:]
+    # If already in 254XXXXXXXXX format
+    if phone.startswith("254") and len(phone) == 12:
+        return phone
+    # If starts with 0 and length 10 (e.g., 0712345678, 0112345678)
+    if phone.startswith("0") and len(phone) == 10:
+        return "254" + phone[1:]
+    # If starts with 7 or 1 and length 9 (e.g., 712345678, 112345678)
+    if (phone.startswith("7") or phone.startswith("1")) and len(phone) == 9:
+        return "254" + phone
+    # fallback: return as is
+    return phone
 
 # 🔐 Firebase Token Verification
 def get_authenticated_user():
     auth_header = request.headers.get("Authorization")
-
     if not auth_header or not auth_header.startswith("Bearer "):
         raise Exception("Authorization header missing or invalid")
-
     id_token = auth_header.split("Bearer ")[-1]
     decoded_token = auth.verify_id_token(id_token)
     return decoded_token  # contains 'uid', 'email', etc.
-
 
 # 🔐 Generate security credential from initiator password and certificate
 def generate_security_credential(password):
@@ -40,7 +54,6 @@ def generate_security_credential(password):
         public_key = serialization.load_pem_public_key(f.read())
     encrypted = public_key.encrypt(password.encode(), padding.PKCS1v15())
     return base64.b64encode(encrypted).decode()
-
 
 # 🔑 Get Safaricom access token
 def get_access_token():
@@ -51,21 +64,21 @@ def get_access_token():
     response.raise_for_status()
     return response.json()["access_token"]
 
-
 # 🚀 Secure B2C payout route
 @app.route("/b2c", methods=["POST"])
 def b2c():
     try:
         # ✅ 1. Authenticate user with Firebase token
         user = get_authenticated_user()
-        
-
         user_id = user["uid"]
 
         # ✅ 2. Extract payout details from request
         data = request.get_json()
         phone = data.get("phone")
         amount = data.get("amount")
+
+        # ✅ Normalize phone number for M-Pesa
+        phone = normalize_mpesa_number(phone)
 
         # ✅ 3. Get Safaricom Access Token
         token = get_access_token()
@@ -112,7 +125,6 @@ def b2c():
         print("❌ Error:", str(e))
         return jsonify({"success": False, "error": str(e)}), 500
 
-
 # ✅ Safaricom Callbacks
 @app.route("/result", methods=["POST"])
 def result():
@@ -125,7 +137,6 @@ def timeout():
     print("⚠️ MPesa B2C Timeout:")
     print(request.json)
     return "", 200
-
 
 # 🔁 Local Dev Entry Point
 if __name__ == "__main__":

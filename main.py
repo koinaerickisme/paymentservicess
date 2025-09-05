@@ -1,12 +1,18 @@
 import os
 import base64
 import requests
+import logging
+from datetime import datetime
 from flask import Flask, request, jsonify
 from dotenv import load_dotenv
 from firebase_config import db
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from firebase_admin import auth  # ✅ REQUIRED FOR VERIFICATION
+
+# Configure logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 load_dotenv()
 app = Flask(__name__)
@@ -45,8 +51,13 @@ def get_authenticated_user():
     if not auth_header or not auth_header.startswith("Bearer "):
         raise Exception("Authorization header missing or invalid")
     id_token = auth_header.split("Bearer ")[-1]
-    decoded_token = auth.verify_id_token(id_token)
-    return decoded_token  # contains 'uid', 'email', etc.
+    try:
+        decoded_token = auth.verify_id_token(id_token)
+        logger.info(f"User authenticated: {decoded_token.get('uid')}")
+        return decoded_token  # contains 'uid', 'email', etc.
+    except Exception as e:
+        logger.error(f"Token verification failed: {str(e)}")
+        raise Exception("Invalid or expired token")
 
 # 🔐 Generate security credential from initiator password and certificate
 def generate_security_credential(password):
@@ -69,9 +80,9 @@ def get_access_token():
 def b2c():
     try:
         # ✅ 1. Authenticate user with Firebase token
-        # user = get_authenticated_user()
-        # user_id = user["uid"]
-        user_id = "test-user"
+        user = get_authenticated_user()
+        user_id = user["uid"]
+        logger.info(f"Processing B2C payout for user: {user_id}")
 
         # ✅ 2. Extract payout details from request
         data = request.get_json()
@@ -111,33 +122,119 @@ def b2c():
 
         result = response.json()
 
-        # ✅ 6. Log to Firebase
-        db.collection("withdrawals").add({
+        # ✅ 6. Log to Firebase with enhanced metadata
+        withdrawal_doc = {
             "user_id": user_id,
             "phone": phone,
             "amount": amount,
             "status": "pending",
-            "mpesa_response": result
-        })
+            "mpesa_response": result,
+            "created_at": datetime.utcnow(),
+            "request_id": result.get("ConversationID", ""),
+            "originator_conversation_id": result.get("OriginatorConversationID", "")
+        }
+        
+        doc_ref = db.collection("withdrawals").add(withdrawal_doc)
+        logger.info(f"Withdrawal logged to Firebase: {doc_ref[1].id}")
 
-        return jsonify({"success": True, "result": result}), 200
+        return jsonify({"success": True, "result": result, "withdrawal_id": doc_ref[1].id}), 200
 
     except Exception as e:
-        print("❌ Error:", str(e))
+        logger.error(f"B2C payout error: {str(e)}")
         return jsonify({"success": False, "error": str(e)}), 500
 
 # ✅ Safaricom Callbacks
 @app.route("/result", methods=["POST"])
 def result():
-    print("✅ MPesa B2C Result:")
-    print(request.json)
-    return "", 200
+    try:
+        result_data = request.json
+        logger.info(f"MPesa B2C Result: {result_data}")
+        
+        # Process the result and update Firebase
+        if result_data and "Result" in result_data:
+            result_info = result_data["Result"]
+            conversation_id = result_info.get("ConversationID", "")
+            result_code = result_info.get("ResultCode", "")
+            
+            # Update withdrawal status in Firebase
+            if conversation_id:
+                withdrawals = db.collection("withdrawals").where("request_id", "==", conversation_id).get()
+                for withdrawal in withdrawals:
+                    withdrawal.reference.update({
+                        "status": "completed" if result_code == "0" else "failed",
+                        "result_code": result_code,
+                        "result_data": result_info,
+                        "processed_at": datetime.utcnow()
+                    })
+                    logger.info(f"Updated withdrawal {withdrawal.id} with result code {result_code}")
+        
+        return "", 200
+    except Exception as e:
+        logger.error(f"Error processing result callback: {str(e)}")
+        return "", 500
 
 @app.route("/timeout", methods=["POST"])
 def timeout():
-    print("⚠️ MPesa B2C Timeout:")
-    print(request.json)
-    return "", 200
+    try:
+        timeout_data = request.json
+        logger.warning(f"MPesa B2C Timeout: {timeout_data}")
+        
+        # Process timeout and update Firebase
+        if timeout_data and "Result" in timeout_data:
+            result_info = timeout_data["Result"]
+            conversation_id = result_info.get("ConversationID", "")
+            
+            # Update withdrawal status to timeout
+            if conversation_id:
+                withdrawals = db.collection("withdrawals").where("request_id", "==", conversation_id).get()
+                for withdrawal in withdrawals:
+                    withdrawal.reference.update({
+                        "status": "timeout",
+                        "timeout_data": result_info,
+                        "processed_at": datetime.utcnow()
+                    })
+                    logger.info(f"Updated withdrawal {withdrawal.id} with timeout status")
+        
+        return "", 200
+    except Exception as e:
+        logger.error(f"Error processing timeout callback: {str(e)}")
+        return "", 500
+
+# 🏥 Health Check Endpoint
+@app.route("/health", methods=["GET"])
+def health_check():
+    return jsonify({
+        "status": "healthy",
+        "timestamp": datetime.utcnow().isoformat(),
+        "service": "payment-service",
+        "version": "1.0.0"
+    }), 200
+
+# 📊 Analytics Endpoint
+@app.route("/analytics/withdrawals", methods=["GET"])
+def get_withdrawal_analytics():
+    try:
+        # Get withdrawal statistics
+        withdrawals = db.collection("withdrawals").get()
+        
+        total_withdrawals = len(withdrawals)
+        total_amount = sum(doc.to_dict().get("amount", 0) for doc in withdrawals)
+        
+        status_counts = {}
+        for doc in withdrawals:
+            status = doc.to_dict().get("status", "unknown")
+            status_counts[status] = status_counts.get(status, 0) + 1
+        
+        return jsonify({
+            "total_withdrawals": total_withdrawals,
+            "total_amount": total_amount,
+            "status_breakdown": status_counts,
+            "timestamp": datetime.utcnow().isoformat()
+        }), 200
+        
+    except Exception as e:
+        logger.error(f"Analytics error: {str(e)}")
+        return jsonify({"error": str(e)}), 500
 
 # 🔁 Local Dev Entry Point
 if __name__ == "__main__":
